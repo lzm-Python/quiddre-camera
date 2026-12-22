@@ -152,7 +152,19 @@ void Ui::buildLive() {
     makeButton(bar, T(cjk_, "相册", "Album"), Action::Gallery, 110, 60);
     lv_obj_t* shutter = makeButton(bar, T(cjk_, "拍照", "Shoot"), Action::Shutter, 150, 72);
     lv_obj_set_style_bg_color(shutter, lv_color_hex(kAccent), 0);
+    makeButton(bar, T(cjk_, "录像", "REC"), Action::Record, 110, 60);
     makeButton(bar, T(cjk_, "设置", "Setup"), Action::Settings, 110, 60);
+
+    // 录像状态角标
+    recLab_ = lv_label_create(liveScr_);
+    lv_label_set_text(recLab_, "");
+    lv_obj_set_style_bg_color(recLab_, lv_color_hex(0xD32F2F), 0);
+    lv_obj_set_style_bg_opa(recLab_, LV_OPA_COVER, 0);
+    lv_obj_set_style_text_color(recLab_, lv_color_white(), 0);
+    lv_obj_set_style_pad_all(recLab_, 6, 0);
+    lv_obj_set_style_radius(recLab_, 6, 0);
+    lv_obj_align(recLab_, LV_ALIGN_TOP_RIGHT, -14, 8);
+    lv_obj_add_flag(recLab_, LV_OBJ_FLAG_HIDDEN);
 
     toastLab_ = lv_label_create(liveScr_);
     lv_label_set_text(toastLab_, "");
@@ -246,6 +258,12 @@ void Ui::updateStatus() {
     char buf[160];
     snprintf(buf, sizeof(buf), "%lldMB%s%s   ISO %s   JPG %d", mb, tb, bb, isob, jpegQuality_);
     lv_label_set_text(statusLab_, buf);
+
+    if (recording_ && recLab_) {
+        char rb[24];
+        snprintf(rb, sizeof(rb), "REC %02d:%02d", recSec_ / 60, recSec_ % 60);
+        lv_label_set_text(recLab_, rb);
+    }
 }
 
 void Ui::showToast(const std::string& text) {
@@ -254,6 +272,17 @@ void Ui::showToast(const std::string& text) {
     lv_obj_remove_flag(toastLab_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_align(toastLab_, LV_ALIGN_BOTTOM_MID, 0, -(kBarH + 16));
     toastUntil_ = lv_tick_get() + 1400;
+}
+
+void Ui::setRecording(bool on) {
+    recording_ = on;
+    if (!recLab_) return;
+    if (on) {
+        lv_label_set_text(recLab_, "REC 00:00");
+        lv_obj_remove_flag(recLab_, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(recLab_, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void Ui::doShutter() {
@@ -274,7 +303,9 @@ void Ui::handleAction(Action a) {
     switch (cur_) {
         case Screen::Live:
             if (a == Action::Shutter || a == Action::Ok) doShutter();
-            else if (a == Action::Gallery) {
+            else if (a == Action::Record) {
+                if (recordToggle_) recordToggle_();
+            } else if (a == Action::Gallery) {
                 page_ = 0;
                 fillGalleryPage();
                 lv_screen_load(galleryScr_);
@@ -347,6 +378,9 @@ void Ui::onKey(int code) {
             break;
         case KEY_C:
             postAction(Action::Shutter);
+            break;
+        case KEY_R:
+            postAction(Action::Record);
             break;
         default:
             break;
@@ -542,6 +576,7 @@ void Ui::buildSettings() {
 
 void Ui::refreshSettingsValues() {
     static const int presets[3][2] = {{2592, 1944}, {1920, 1080}, {640, 480}};
+    static const int isos[5] = {0, 100, 200, 400, 800};
     static const char* awbsCn[6] = {"自动", "日光", "阴天", "白炽灯", "荧光灯", "室内"};
     static const char* awbsEn[6] = {"auto", "daylight", "cloudy", "tungsten", "fluorescent", "indoor"};
 
