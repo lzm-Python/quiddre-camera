@@ -24,6 +24,7 @@ struct FrameView {
 
 using PreviewFn = std::function<void(const FrameView&)>;
 using StillFn = std::function<void(const FrameView&, uint64_t)>;
+using VideoFn = std::function<void(const FrameView&)>;
 
 class CameraBackend {
 public:
@@ -35,6 +36,8 @@ public:
 
     virtual void setPreviewCallback(PreviewFn fn) = 0;
     virtual void setStillCallback(StillFn fn) = 0;
+    // 录像流回调（阶段二）。没有第三路流的后端不用实现
+    virtual void setVideoCallback(VideoFn fn) { (void)fn; }
 
     // 请求一张全分辨率静帧，下一帧静帧流到达后回调
     virtual void requestStill() = 0;
