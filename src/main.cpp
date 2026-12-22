@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) cfgPath = argv[++i];
         else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
-            std::printf("Quiddre Camera OS %s\n", "0.1.0");
+            std::printf("Quiddre Camera OS %s\n", "0.1.1");
             std::printf("用法: qcamera [--config 配置文件路径]\n");
             return 0;
         }
