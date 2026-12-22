@@ -1,0 +1,15 @@
+[Unit]
+Description=Quiddre Camera OS
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStartPre=-/bin/sh -c 'systemctl stop getty@tty1 || true'
+ExecStart=/opt/qcamera/qcamera --config /etc/qcamera/qcamera.conf
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
