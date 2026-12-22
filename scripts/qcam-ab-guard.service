@@ -1,0 +1,14 @@
+[Unit]
+Description=Quiddre Camera OS A/B 启动计数与自动回滚
+DefaultDependencies=no
+After=local-fs.target boot-firmware.mount
+Before=qcamera.service
+ConditionPathExists=/opt/qcamera/qcam-update
+
+[Service]
+Type=oneshot
+ExecStart=/opt/qcamera/qcam-update boot-check
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

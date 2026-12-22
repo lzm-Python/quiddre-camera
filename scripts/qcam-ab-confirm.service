@@ -1,0 +1,12 @@
+[Unit]
+Description=Quiddre Camera OS 新槽健康确认
+After=qcamera.service
+Wants=qcamera.service
+
+[Service]
+Type=oneshot
+# 相机跑住 90 秒不挂才确认；挂了就不确认，靠 boot-check 计数自动回滚
+ExecStart=/bin/sh -c 'sleep 90; systemctl is-active --quiet qcamera && /opt/qcamera/qcam-update confirm || true'
+
+[Install]
+WantedBy=multi-user.target
