@@ -1,5 +1,23 @@
 # 版本记录
 
+## 0.2.0 — 2026-12-22（阶段二：录像 + A/B 升级）
+
+**新增**
+- 录像：libcamera 第三路 1080p 流 → `/dev/video11` 硬件 H.264 → 落盘，界面按 `R` 起停，右上角红底 `REC mm:ss`
+- `src/cam/h264_encoder.cpp`：V4L2 M2M 编码器封装（MMAP、多平面、GOP/码率/级别控制、关键帧识别）
+- `src/store/mp4_muxer.cpp`：自研 MP4 封装，moov 前置，Safari/Chrome 都能播
+- `src/store/qiveo.cpp`：QIVEO 自研容器（头 32 字节 + 每帧 16 字节记录），格式见 `docs/qiveo.md`
+- `src/store/recorder.cpp`：录像会话线程，队列最多 3 帧，编码跟不上丢老帧
+- 网页新增录像列表与 `/video` 接口，支持 HTTP Range，手机可在线播
+- `scripts/qcam-update.sh`：A/B 槽升级、启动计数、自动回滚；配 `qcam-ab-guard` / `qcam-ab-confirm` 两个服务
+- `docs/ab-update.md`：分区方案、初始化步骤、升级与回滚流程
+- 配置新增 `[record]` 段：`record_enable`、`video_w/h/fps/bitrate/gop`、`encoder_dev`、`record_container`
+
+**已知限制**
+- 机内不能回放录像（缺解码 + 播放器）
+- 录像不检查剩余空间，长时间录制要自己盯
+- A/B 无签名校验，只有 sha256 手工比对
+
 ## 0.1.1 — 2026-12-22
 
 在 0.1.0 的框架上补输入与版本信息。
