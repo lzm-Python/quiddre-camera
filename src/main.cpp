@@ -19,6 +19,7 @@
 #include "net/http_server.h"
 #include "net/wifi_ap.h"
 #include "store/media_store.h"
+#include "store/recorder.h"
 #include "ui/input_touch.h"
 #include "ui/ui.h"
 
@@ -110,42 +111,66 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) cfgPath = argv[++i];
         else if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
-            std::printf("Quiddre Camera OS %s\n", "0.1.1");
+            std::printf("Quiddre Camera OS %s\n", "0.2.0");
             std::printf("用法: qcamera [--config 配置文件路径]\n");
             return 0;
         }
     }
 
+    Config cfg = Config::load(cfgPath);
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 
-    Config cfg;
     std::string err;
-    if (!loadConfig(cfgPath, cfg, err)) std::fprintf(stderr, "[qcamera] %s（用默认值）\n", err.c_str());
+    MediaStore store;
+    if (!store.init(cfg.media_root, err)) std::fprintf(stderr, "[qcamera] %s\n", err.c_str());
 
-    std::string mediaErr;
-    MediaStore store(cfg.mediaRoot);
-    if (!store.init(mediaErr)) std::fprintf(stderr, "[qcamera] 存储初始化失败：%s\n", mediaErr.c_str());
-
-    Ui ui;
-    ui.setMediaRoot(cfg.mediaRoot);
-    ui.setJpegQuality(cfg.jpegQuality);
-    if (!ui.init(cfg)) {
-        std::fprintf(stderr, "[qcamera] 界面初始化失败\n");
+    Ui& ui = Ui::instance();
+    if (!ui.init(cfg, &store, err)) {
+        std::fprintf(stderr, "[qcamera] 界面初始化失败：%s\n", err.c_str());
         return 1;
     }
 
-    if (!touch_attach(cfg.touchDev)) {
-        std::fprintf(stderr, "[qcamera] 没有触摸屏，仅用按键\n");
+    // 触摸屏：挂不上不致命，按键和网页仍可操作
+    if (!touch_attach(cfg.touch_dev)) {
+        std::fprintf(stderr, "[qcamera] 未检测到触摸屏，改用按键/网页控制\n");
     }
+
+    // 录像：界面按 R 或点“录像”，这里负责起停，编码与封装在 Recorder 内部线程
+    Recorder rec;
+    ui.setRecordToggle([&] {
+        if (rec.active()) {
+            rec.stop();
+            ui.setRecording(false);
+            const std::string e = rec.lastError();
+            if (!e.empty()) {
+                std::fprintf(stderr, "[qcamera] 录像失败：%s\n", e.c_str());
+            } else {
+                ui.notifySaved();
+            }
+            return;
+        }
+        if (!cfg.record_enable) {
+            std::fprintf(stderr, "[qcamera] 配置里关了录像（record_enable = 0）\n");
+            return;
+        }
+        std::string e;
+        if (rec.start(cfg, cfg.video_w, cfg.video_h, e)) {
+            ui.setRecording(true);
+            ui.setRecordSeconds(0);
+        } else {
+            std::fprintf(stderr, "[qcamera] 开始录像失败：%s\n", e.c_str());
+        }
+    });
 
     SaveQueue saves;
     saves.start([&](const FrameView& f) {
-        std::string p;
-        if (store.saveJpeg(f, cfg.jpegQuality, p, err)) {
-            ui.postSaved(p);
+        std::string e;
+        const std::string p = store.save(f, ui.jpegQuality(), e);
+        if (p.empty()) {
+            std::fprintf(stderr, "[qcamera] 存图失败：%s\n", e.c_str());
         } else {
-            std::fprintf(stderr, "[qcamera] 存图失败：%s\n", err.c_str());
+            ui.notifySaved();
         }
     });
 
@@ -157,6 +182,9 @@ int main(int argc, char** argv) {
         } else {
             cam->setPreviewCallback([&](const FrameView& f) { ui.onFrame(f); });
             cam->setStillCallback([&](const FrameView& f, uint64_t) { saves.push(f); });
+            cam->setVideoCallback([&](const FrameView& f) {
+                if (rec.active()) rec.push(f);  // 不录的时候直接丢，省一次拷贝
+            });
             if (!cam->start(err)) {
                 std::fprintf(stderr, "[qcamera] 相机启动失败：%s\n", err.c_str());
             } else {
@@ -175,10 +203,12 @@ int main(int argc, char** argv) {
     if (cfg.wifi_ap && !wifi_ap_start(cfg)) std::fprintf(stderr, "[qcamera] 热点启动失败\n");
 
     while (!g_stop) {
+        ui.setRecordSeconds(rec.seconds());
         ui.loopOnce();
         usleep(3000);
     }
 
+    rec.stop();
     saves.stop();
     http.stop();
     if (camOk) cam->stop();
