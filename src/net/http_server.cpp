@@ -5,9 +5,11 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <sstream>
@@ -65,6 +67,40 @@ std::string httpResponse(const std::string& body, const std::string& type) {
        << "\r\nConnection: close\r\n\r\n"
        << body;
     return os.str();
+}
+
+struct VideoItem {
+    std::string rel;
+    std::string name;
+};
+
+// 扫 <root>/VIDEO/日期/ 下的 mp4 与 qiveo，新的排前面
+std::vector<VideoItem> listVideos(const std::string& root) {
+    namespace fs = std::filesystem;
+    std::vector<std::pair<long long, VideoItem>> tmp;
+    std::error_code ec;
+    const fs::path base = fs::path(root) / "VIDEO";
+    if (!fs::exists(base, ec)) return {};
+    for (auto& d : fs::directory_iterator(base, ec)) {
+        if (!d.is_directory()) continue;
+        for (auto& f : fs::directory_iterator(d.path(), ec)) {
+            if (!f.is_regular_file()) continue;
+            std::string ext = f.path().extension().string();
+            for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (ext != ".mp4" && ext != ".qiveo") continue;
+            VideoItem it;
+            it.rel = "VIDEO/" + d.path().filename().string() + "/" + f.path().filename().string();
+            it.name = f.path().filename().string();
+            const auto t = fs::last_write_time(f.path(), ec);
+            tmp.emplace_back(static_cast<long long>(t.time_since_epoch().count()), it);
+        }
+    }
+    std::sort(tmp.begin(), tmp.end(),
+              [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<VideoItem> out;
+    out.reserve(tmp.size());
+    for (auto& p : tmp) out.push_back(p.second);
+    return out;
 }
 
 }  // namespace
@@ -163,6 +199,11 @@ void HttpServer::handle(int fd) {
                 const std::string rel = p.path.substr(store_->root().size() + 1);
                 html << "<a href=\"/photo?p=" << urlEncode(rel) << "\">" << p.name << "</a>";
             }
+            const auto vids = listVideos(store_->root());
+            if (!vids.empty()) html << "<h4>录像</h4>";
+            for (auto& v : vids) {
+                html << "<a href=\"/video?p=" << urlEncode(v.rel) << "\">▶ " << v.name << "</a>";
+            }
         }
         sendAll(fd, httpResponse(html.str(), "text/html; charset=utf-8"));
         return;
@@ -200,6 +241,87 @@ void HttpServer::handle(int fd) {
             if (f) {
                 std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
                 sendAll(fd, httpResponse(data, "image/jpeg"));
+                return;
+            }
+        }
+        sendAll(fd, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+        return;
+    }
+
+    // 录像下载与在线播放；支持 Range，手机浏览器才不会一直转圈
+    if (path == "/video") {
+        std::string rel;
+        const auto pp = query.find("p=");
+        if (pp != std::string::npos) rel = urlDecode(query.substr(pp + 2));
+        if (store_ && !rel.empty() && rel.find("..") == std::string::npos &&
+            rel.rfind("VIDEO/", 0) == 0) {
+            const std::string full = store_->root() + "/" + rel;
+            std::error_code ec;
+            const auto sz = std::filesystem::file_size(full, ec);
+            std::ifstream vf(full, std::ios::binary);
+            if (vf && !ec && sz > 0) {
+                const long long total = static_cast<long long>(sz);
+                long long start = 0;
+                long long end = total - 1;
+                bool ranged = false;
+                try {
+                    const std::string head(buf);
+                    const auto rp = head.find("Range: bytes=");
+                    if (rp != std::string::npos) {
+                        const size_t b = rp + 13;
+                        const size_t e = head.find("\r\n", b);
+                        const std::string spec =
+                            head.substr(b, e == std::string::npos ? std::string::npos : e - b);
+                        const auto dash = spec.find('-');
+                        if (dash != std::string::npos) {
+                            const std::string a = spec.substr(0, dash);
+                            const std::string c = spec.substr(dash + 1);
+                            if (!a.empty()) start = std::stoll(a);
+                            if (!c.empty()) end = std::stoll(c);
+                            if (end >= total) end = total - 1;
+                            if (start < 0) start = 0;
+                            if (start <= end) ranged = true;
+                        }
+                    }
+                } catch (...) {
+                    ranged = false;
+                    start = 0;
+                    end = total - 1;
+                }
+
+                const bool isMp4 = rel.size() > 4 && rel.compare(rel.size() - 4, 4, ".mp4") == 0;
+                const char* type = isMp4 ? "video/mp4" : "application/octet-stream";
+                std::ostringstream os;
+                if (ranged) {
+                    os << "HTTP/1.1 206 Partial Content\r\nContent-Type: " << type
+                       << "\r\nAccept-Ranges: bytes\r\nContent-Range: bytes " << start << "-" << end
+                       << "/" << total << "\r\nContent-Length: " << (end - start + 1)
+                       << "\r\nConnection: close\r\n\r\n";
+                } else {
+                    os << "HTTP/1.1 200 OK\r\nContent-Type: " << type
+                       << "\r\nAccept-Ranges: bytes\r\nContent-Length: " << total
+                       << "\r\nConnection: close\r\n\r\n";
+                }
+                sendAll(fd, os.str());
+
+                vf.seekg(start, std::ios::beg);
+                std::vector<char> chunk(64 * 1024);
+                long long left = end - start + 1;
+                while (left > 0 && vf) {
+                    const size_t want = static_cast<size_t>(
+                        std::min<long long>(left, static_cast<long long>(chunk.size())));
+                    vf.read(chunk.data(), static_cast<std::streamsize>(want));
+                    const std::streamsize got = vf.gcount();
+                    if (got <= 0) break;
+                    size_t off = 0;
+                    while (off < static_cast<size_t>(got)) {
+                        const ssize_t w = ::send(fd, chunk.data() + off,
+                                                 static_cast<size_t>(got) - off, MSG_NOSIGNAL);
+                        if (w <= 0) return;
+                        off += static_cast<size_t>(w);
+                    }
+                    left -= got;
+                }
                 return;
             }
         }
