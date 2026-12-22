@@ -1,0 +1,31 @@
+{
+  "name": "Quiddre Camera OS",
+  "version": "0.1.0",
+  "channel": "alpha",
+  "platform": "raspberry-pi-linux",
+  "released": "2026-12-22",
+  "requires": {
+    "os": "Debian 12 (Bookworm) / Raspberry Pi OS Lite",
+    "libcamera": ">= 0.3",
+    "lvgl": "9.2.x",
+    "arch": "arm64 / armhf"
+  },
+  "features": [
+    "libcamera 双流取景与全分辨率静帧",
+    "JPEG 存盘（libjpeg，独立线程）",
+    "相册浏览与单张查看",
+    "设置：分辨率 / JPG 质量 / ISO / 白平衡",
+    "状态栏：剩余空间 / 温度 / 电量",
+    "按键与触摸屏输入",
+    "内置网页传图与远程快门"
+  ],
+  "known_limits": [
+    "无录像",
+    "无 A/B 升级",
+    "手动曝光为简化实现（固定 1/30s，只调增益）",
+    "V4L2 后端未实现（阶段二）"
+  ],
+  "artifacts": [],
+  "source": "https://github.com/lzm-Python/quiddre-camera",
+  "license": "MIT (2026-2056 不闭源)"
+}
