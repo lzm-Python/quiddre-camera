@@ -19,6 +19,7 @@
 #include "net/http_server.h"
 #include "net/wifi_ap.h"
 #include "store/media_store.h"
+#include "ui/input_touch.h"
 #include "ui/ui.h"
 
 using namespace qc;
@@ -115,28 +116,36 @@ int main(int argc, char** argv) {
         }
     }
 
-    Config cfg = Config::load(cfgPath);
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 
+    Config cfg;
     std::string err;
-    MediaStore store;
-    if (!store.init(cfg.media_root, err)) std::fprintf(stderr, "[qcamera] %s\n", err.c_str());
+    if (!loadConfig(cfgPath, cfg, err)) std::fprintf(stderr, "[qcamera] %s（用默认值）\n", err.c_str());
 
-    Ui& ui = Ui::instance();
-    if (!ui.init(cfg, &store, err)) {
-        std::fprintf(stderr, "[qcamera] 界面初始化失败：%s\n", err.c_str());
+    std::string mediaErr;
+    MediaStore store(cfg.mediaRoot);
+    if (!store.init(mediaErr)) std::fprintf(stderr, "[qcamera] 存储初始化失败：%s\n", mediaErr.c_str());
+
+    Ui ui;
+    ui.setMediaRoot(cfg.mediaRoot);
+    ui.setJpegQuality(cfg.jpegQuality);
+    if (!ui.init(cfg)) {
+        std::fprintf(stderr, "[qcamera] 界面初始化失败\n");
         return 1;
+    }
+
+    if (!touch_attach(cfg.touchDev)) {
+        std::fprintf(stderr, "[qcamera] 没有触摸屏，仅用按键\n");
     }
 
     SaveQueue saves;
     saves.start([&](const FrameView& f) {
-        std::string e;
-        const std::string p = store.save(f, ui.jpegQuality(), e);
-        if (p.empty()) {
-            std::fprintf(stderr, "[qcamera] 存图失败：%s\n", e.c_str());
+        std::string p;
+        if (store.saveJpeg(f, cfg.jpegQuality, p, err)) {
+            ui.postSaved(p);
         } else {
-            ui.notifySaved();
+            std::fprintf(stderr, "[qcamera] 存图失败：%s\n", err.c_str());
         }
     });
 

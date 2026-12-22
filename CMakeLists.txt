@@ -1,61 +1,83 @@
 cmake_minimum_required(VERSION 3.16)
-project(quiddre_camera LANGUAGES C CXX)
+project(qcamera CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_C_STANDARD 11)
-set(QC_VERSION "0.1.0")
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
 
-option(QC_NO_LIBCAMERA "不链接 libcamera，仅用于桌面调界面" OFF)
-
-find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBJPEG REQUIRED libjpeg)
 
-pkg_check_modules(JPEG REQUIRED IMPORTED_TARGET libjpeg)
-pkg_check_modules(FREETYPE IMPORTED_TARGET freetype2)
+# libcamera 在 Pi OS 上是 pkg-config 包；找不到就跳过该后端
+pkg_check_modules(LIBCAMERA libcamera)
+if(LIBCAMERA_FOUND)
+  message(STATUS "libcamera 已找到")
+else()
+  message(WARNING "未找到 libcamera，将只编译骨架版本")
+endif()
 
-# ---------------- LVGL 9 ----------------
-include(FetchContent)
-set(LV_CONF_PATH ${CMAKE_CURRENT_SOURCE_DIR}/lv_conf.h CACHE STRING "" FORCE)
-FetchContent_Declare(lvgl
-    GIT_REPOSITORY https://github.com/lvgl/lvgl.git
-    GIT_TAG        v9.2.2
-    GIT_SHALLOW    TRUE)
-FetchContent_MakeAvailable(lvgl)
+pkg_check_modules(FREETYPE freetype2)
 
-# 让 LVGL 从工程根目录找 lv_conf.h
-target_compile_definitions(lvgl PUBLIC LV_CONF_INCLUDE_SIMPLE)
-target_include_directories(lvgl PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# LVGL 9：本地子目录优先，否则用系统安装
+set(LVGL_DIR "${CMAKE_SOURCE_DIR}/third_party/lvgl" CACHE PATH "LVGL 源码目录")
+if(EXISTS "${LVGL_DIR}/lvgl.h")
+  set(LVGL_SRC "${LVGL_DIR}")
+  set(LVGL_INC "${LVGL_DIR}")
+  set(LVGL_EMBEDDED ON)
+else()
+  find_path(LVGL_INC lvgl.h PATHS /usr/local/include /usr/include /usr/include/lvgl)
+  if(NOT LVGL_INC)
+    message(FATAL_ERROR "找不到 lvgl.h，请把 LVGL 9.2 源码放到 third_party/lvgl 或安装到系统")
+  endif()
+  set(LVGL_EMBEDDED OFF)
+endif()
 
-# ---------------- 目标程序 ----------------
-add_executable(qcamera
-    src/main.cpp
-    src/cam/frame_convert.cpp
-    src/cam/libcamera_backend.cpp
-    src/cam/v4l2_backend.cpp
-    src/ui/ui.cpp
-    src/ui/fbdev.cpp
-    src/ui/input_evdev.cpp
-    src/store/media_store.cpp
-    src/net/http_server.cpp
+set(LV_CONF_PATH "${CMAKE_SOURCE_DIR}/lv_conf.h" CACHE STRING "")
+
+set(SRC
+  src/main.cpp
+  src/cam/frame_convert.cpp
+  src/cam/libcamera_backend.cpp
+  src/cam/v4l2_backend.cpp
+  src/store/media_store.cpp
+  src/net/http_server.cpp
+  src/ui/ui.cpp
+  src/ui/fbdev.cpp
+  src/ui/input_evdev.cpp
+  src/ui/input_touch.cpp
 )
 
-target_include_directories(qcamera PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(qcamera PRIVATE lvgl PkgConfig::JPEG Threads::Threads)
+add_executable(qcamera ${SRC})
+
+target_include_directories(qcamera PRIVATE src "${LVGL_INC}")
+target_compile_definitions(qcamera PRIVATE LV_CONF_PATH="${LV_CONF_PATH}")
+target_link_libraries(qcamera PRIVATE ${LIBJPEG_LIBRARIES})
+target_include_directories(qcamera PRIVATE ${LIBJPEG_INCLUDE_DIRS})
+target_link_libraries(qcamera PRIVATE pthread)
 
 if(FREETYPE_FOUND)
-    target_compile_definitions(qcamera PRIVATE QC_HAVE_FREETYPE=1)
-    target_link_libraries(qcamera PRIVATE PkgConfig::FREETYPE)
+  target_compile_definitions(qcamera PRIVATE QC_HAVE_FREETYPE=1)
+  target_link_libraries(qcamera PRIVATE ${FREETYPE_LIBRARIES})
+  target_include_directories(qcamera PRIVATE ${FREETYPE_INCLUDE_DIRS})
 endif()
 
-if(NOT QC_NO_LIBCAMERA)
-    pkg_check_modules(LIBCAMERA IMPORTED_TARGET libcamera)
-    if(LIBCAMERA_FOUND)
-        target_compile_definitions(qcamera PRIVATE QC_HAVE_LIBCAMERA=1)
-        target_link_libraries(qcamera PRIVATE PkgConfig::LIBCAMERA)
-    else()
-        message(WARNING "未找到 libcamera：相机后端将编译为空实现，界面仍可跑")
-    endif()
+if(LIBCAMERA_FOUND)
+  target_compile_definitions(qcamera PRIVATE QC_HAVE_LIBCAMERA=1)
+  target_link_libraries(qcamera PRIVATE ${LIBCAMERA_LIBRARIES})
+  target_include_directories(qcamera PRIVATE ${LIBCAMERA_INCLUDE_DIRS})
 endif()
 
-target_compile_options(qcamera PRIVATE -Wall -Wextra -Wno-unused-parameter)
+if(LVGL_EMBEDDED)
+  target_compile_definitions(qcamera PRIVATE LV_CONF_INCLUDE_SIMPLE=1)
+  file(GLOB LVGL_SOURCES "${LVGL_SRC}/src/*.c" "${LVGL_SRC}/src/*/*.c" "${LVGL_SRC}/src/*/*/*.c")
+  target_sources(qcamera PRIVATE ${LVGL_SOURCES})
+  target_include_directories(qcamera PRIVATE "${LVGL_SRC}/src")
+endif()
+
+set_target_properties(qcamera PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build"
+)
+
+install(TARGETS qcamera RUNTIME DESTINATION bin)
