@@ -49,23 +49,43 @@ public:
             return false;
         }
 
-        cfgv_ = cam_->generateConfiguration({StreamRole::Viewfinder, StreamRole::StillCapture});
-        if (!cfgv_ || cfgv_->size() != 2) {
-            err = "libcamera: 生成配置失败";
-            return false;
-        }
-        auto& view = cfgv_->at(0);
-        auto& still = cfgv_->at(1);
-        view.pixelFormat = formats::NV12;
-        view.size = Size(static_cast<unsigned>(cfg.preview_w), static_cast<unsigned>(cfg.preview_h));
-        view.bufferCount = 3;
-        still.pixelFormat = formats::NV12;
-        still.size = Size(static_cast<unsigned>(cfg.still_w), static_cast<unsigned>(cfg.still_h));
-        still.bufferCount = 2;
+        // 阶段二：开了录像就加第三路 video 流，给硬件编码器喂 NV12。
+        // 有些机型/分辨率组合不接受三路，那就退回两路，相机照用、录像不可用。
+        bool hasVideo = cfg.record_enable;
+        auto buildConfig = [&](bool withVideo) -> bool {
+            std::vector<StreamRole> roles{StreamRole::Viewfinder, StreamRole::StillCapture};
+            if (withVideo) roles.insert(roles.begin() + 1, StreamRole::VideoRecording);
+            cfgv_ = cam_->generateConfiguration(roles);
+            if (!cfgv_ || cfgv_->size() != roles.size()) return false;
+            auto& v = cfgv_->at(0);
+            auto& s = cfgv_->at(withVideo ? 2 : 1);
+            v.pixelFormat = formats::NV12;
+            v.size = Size(static_cast<unsigned>(cfg.preview_w), static_cast<unsigned>(cfg.preview_h));
+            v.bufferCount = 3;
+            s.pixelFormat = formats::NV12;
+            s.size = Size(static_cast<unsigned>(cfg.still_w), static_cast<unsigned>(cfg.still_h));
+            s.bufferCount = 2;
+            if (withVideo) {
+                auto& vv = cfgv_->at(1);
+                vv.pixelFormat = formats::NV12;
+                vv.size = Size(static_cast<unsigned>(cfg.video_w), static_cast<unsigned>(cfg.video_h));
+                vv.bufferCount = 4;
+            }
+            return cfgv_->validate() != CameraConfiguration::Invalid;
+        };
 
-        if (cfgv_->validate() == CameraConfiguration::Invalid) {
-            err = "libcamera: 该分辨率组合不被支持";
-            return false;
+        if (!buildConfig(hasVideo)) {
+            if (hasVideo) {
+                std::fprintf(stderr, "[qcamera] 三路流不被接受，退回预览+静帧（录像不可用）\n");
+                hasVideo = false;
+                if (!buildConfig(false)) {
+                    err = "libcamera: 该分辨率组合不被支持";
+                    return false;
+                }
+            } else {
+                err = "libcamera: 该分辨率组合不被支持";
+                return false;
+            }
         }
         if (cam_->configure(cfgv_.get())) {
             err = "libcamera: configure 失败";
@@ -73,10 +93,17 @@ public:
         }
 
         viewStream_ = cfgv_->at(0).stream();
-        stillStream_ = cfgv_->at(1).stream();
+        if (hasVideo) {
+            videoStream_ = cfgv_->at(1).stream();
+            stillStream_ = cfgv_->at(2).stream();
+        } else {
+            stillStream_ = cfgv_->at(1).stream();
+        }
+        streams_ = {viewStream_, stillStream_};
+        if (videoStream_) streams_.push_back(videoStream_);
 
         alloc_ = std::make_unique<FrameBufferAllocator>(cam_);
-        for (Stream* s : {viewStream_, stillStream_}) {
+        for (Stream* s : streams_) {
             if (alloc_->allocate(s) < 0) {
                 err = "libcamera: 缓冲区分配失败";
                 return false;
@@ -85,7 +112,7 @@ public:
 
         cam_->requestCompleted.connect(this, &LibcameraBackend::onRequestCompleted);
 
-        for (Stream* s : {viewStream_, stillStream_}) {
+        for (Stream* s : streams_) {
             for (auto& buf : alloc_->buffers(s)) {
                 std::unique_ptr<Request> req = cam_->createRequest();
                 if (!req) {
@@ -137,10 +164,13 @@ public:
         }
         viewStream_ = nullptr;
         stillStream_ = nullptr;
+        videoStream_ = nullptr;
+        streams_.clear();
     }
 
     void setPreviewCallback(PreviewFn fn) override { previewFn_ = std::move(fn); }
     void setStillCallback(StillFn fn) override { stillFn_ = std::move(fn); }
+    void setVideoCallback(VideoFn fn) override { videoFn_ = std::move(fn); }
 
     void requestStill() override { stillPending_.store(true); }
 
@@ -218,6 +248,11 @@ private:
                     std::lock_guard<std::mutex> lk(frameMtx_);
                     stillFn_(fv, fv.seq);
                 }
+            } else if (s == videoStream_) {
+                if (videoFn_) {
+                    std::lock_guard<std::mutex> lk(frameMtx_);
+                    videoFn_(fv);
+                }
             }
         }
 
@@ -231,11 +266,14 @@ private:
     std::unique_ptr<CameraConfiguration> cfgv_;
     std::unique_ptr<FrameBufferAllocator> alloc_;
     std::map<Stream*, std::vector<std::unique_ptr<Request>>> requests_;
+    std::vector<Stream*> streams_;
     Stream* viewStream_ = nullptr;
     Stream* stillStream_ = nullptr;
+    Stream* videoStream_ = nullptr;
 
     PreviewFn previewFn_;
     StillFn stillFn_;
+    VideoFn videoFn_;
     std::mutex frameMtx_;
 
     std::thread loop_;
