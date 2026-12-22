@@ -2,6 +2,7 @@
 #pragma once
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -17,7 +18,7 @@ namespace qc {
 
 class KeyInput;
 
-enum class Action { Shutter, Back, Up, Down, Left, Right, Ok, Gallery, Settings };
+enum class Action { Shutter, Back, Up, Down, Left, Right, Ok, Gallery, Settings, Record };
 
 class Ui {
 public:
@@ -35,6 +36,12 @@ public:
     void postAction(Action a);               // 其它线程投递
     void loopOnce();
     void notifySaved() { savedFlag_.store(true); }
+
+    // 录像：界面只管发请求和显示状态，真正的开始/停止由外面接
+    void setRecordToggle(std::function<void()> cb) { recordToggle_ = std::move(cb); }
+    void setRecording(bool on);
+    void setRecordSeconds(int s) { recSec_ = s; }
+    bool recording() const { return recording_; }
     void flushDisplay(int x1, int y1, int x2, int y2, const uint8_t* px);
 
     bool cjk() const { return cjk_; }
@@ -78,6 +85,7 @@ private:
 
     lv_obj_t* statusLab_ = nullptr;
     lv_obj_t* toastLab_ = nullptr;
+    lv_obj_t* recLab_ = nullptr;
 
     // 相册
     lv_obj_t* galleryScr_ = nullptr;
@@ -109,6 +117,10 @@ private:
     int iso_ = 0;
     int awb_ = 0;
     int stillPreset_ = 0;
+
+    std::function<void()> recordToggle_;
+    bool recording_ = false;
+    int recSec_ = 0;
 
     std::mutex qMtx_;
     std::vector<Action> queue_;
