@@ -1,6 +1,6 @@
 {
   "name": "Quiddre Camera OS",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "channel": "alpha",
   "platform": "raspberry-pi-linux",
   "released": "2026-12-22",
@@ -8,22 +8,28 @@
     "os": "Debian 12 (Bookworm) / Raspberry Pi OS Lite",
     "libcamera": ">= 0.3",
     "lvgl": "9.2.x",
-    "arch": "arm64 / armhf"
+    "arch": "arm64 / armhf",
+    "codec": "bcm2835-codec (/dev/video11)"
   },
   "features": [
-    "libcamera 双流取景与全分辨率静帧",
+    "libcamera 三流：预览 + 全分辨率静帧 + 录像",
+    "硬件 H.264 编码（V4L2 M2M）",
+    "自研 MP4 封装（moov 前置，浏览器可播）",
+    "自研 QIVEO 容器（顺序写，掉电安全）",
     "JPEG 存盘（libjpeg，独立线程）",
     "相册浏览与单张查看",
     "设置：分辨率 / JPG 质量 / ISO / 白平衡",
-    "状态栏：剩余空间 / 温度 / 电量",
+    "状态栏：剩余空间 / 温度 / 电量 / 录像计时",
     "按键与触摸屏输入",
-    "内置网页传图与远程快门"
+    "内置网页：传图、远程快门、录像在线播放（Range）",
+    "A/B 双槽升级与启动计数自动回滚（qcam-update）"
   ],
   "known_limits": [
-    "无录像",
-    "无 A/B 升级",
+    "录像不能在机内回放（还缺解码与播放器）",
+    "无录像时长与剩余空间联动限制",
+    "无镜像签名校验",
     "手动曝光为简化实现（固定 1/30s，只调增益）",
-    "V4L2 后端未实现（阶段二）"
+    "V4L2 后端未实现（阶段三）"
   ],
   "artifacts": [],
   "source": "https://github.com/lzm-Python/quiddre-camera",
