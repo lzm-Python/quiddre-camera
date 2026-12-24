@@ -50,7 +50,7 @@ struct Config {
     std::string ap_ssid = "Quiddre-Cam";
     std::string ap_pass = "quiddrecam2026";
 
-    std::string version = "0.2.0";
+    std::string version = "0.2.1";
 
     static Config load(const std::string& path) {
         Config c;
